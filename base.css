@@ -1,0 +1,78 @@
+@import url('https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=Manrope:wght@400;500;600;700;800&family=Newsreader:opsz,wght@6..72,500;6..72,600&display=swap');
+
+:root {
+  /* Overlay layers */
+  --z-overlay: 400;
+
+  --z-spotlight: 1000; /* Tutorial spotlights/guided help */
+
+  /* System layers */
+  --z-critical: 2000; /* Critical system notifications */
+
+  /* spacing */
+  --spacing-1: 0.25rem;
+  --spacing-2: 0.5rem;
+  --spacing-3: 0.75rem;
+  --spacing-4: 1rem;
+  --spacing-6: 1.5rem;
+  --spacing-8: 2rem;
+  --spacing-12: 3rem;
+  --spacing-16: 4rem;
+  --spacing-20: 5rem;
+}
+
+:root {
+  color-scheme: dark;
+  --background: #08131d;
+  --foreground: #e7f0f3;
+  --surface: #101f2b;
+  --surface-foreground: #e7f0f3;
+  --sidebar: #0b1924;
+  --sidebar-foreground: #dce8ed;
+  --card: #122431;
+  --card-foreground: #e7f0f3;
+  --popup: #172b39;
+  --popup-foreground: #f0f6f7;
+  --primary: #35c6b0;
+  --primary-foreground: #06201f;
+  --secondary: #1c3442;
+  --secondary-foreground: #d9e7eb;
+  --accent: #173c43;
+  --accent-foreground: #7ce3d3;
+  --muted: #172733;
+  --muted-foreground: #91a6b0;
+  --success: #36c89b;
+  --success-foreground: #06271d;
+  --error: #ed7777;
+  --error-foreground: #310d10;
+  --warning: #e9b65f;
+  --warning-foreground: #2b1d05;
+  --info: #6caed5;
+  --info-foreground: #081c2a;
+  --info-hover: #82bee0;
+  --info-active: #5799c2;
+  --border: #29404d;
+  --font-family-base: 'Manrope', sans-serif;
+  --font-family-display: 'Newsreader', serif;
+  --font-family-monospace: 'DM Mono', monospace;
+  --font-family-cursive: cursive;
+  --shadow: 0 8px 24px rgba(0,0,0,.18);
+  --shadow-md: 0 14px 36px rgba(0,0,0,.24);
+  --shadow-lg: 0 24px 60px rgba(0,0,0,.32);
+  --shadow-focus: 0 0 0 3px rgba(53,198,176,.22);
+  --radius-sm: 8px;
+  --radius: 12px;
+  --radius-md: 16px;
+  --radius-lg: 22px;
+  --radius-full: 9999px;
+  --animation-duration-fast: 120ms;
+  --animation-duration-normal: 220ms;
+  --animation-duration-slow: 360ms;
+  --chart-color-1: #35c6b0;
+  --chart-color-2: #6caed5;
+  --chart-color-3: #e9b65f;
+  --chart-color-4: #a58bd5;
+  --chart-color-5: #ed7777;
+}
+
+.dark {}
