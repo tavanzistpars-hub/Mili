@@ -54,6 +54,9 @@ export default function HomePage() {
   const [txStatus, setTxStatus] = useState("");
   const [txBusy, setTxBusy] = useState(false);
   const [showPrivateKey, setShowPrivateKey] = useState(false);
+  const [backupPassword, setBackupPassword] = useState("");
+  const [showBackupPassword, setShowBackupPassword] = useState(false);
+  const [backupStatus, setBackupStatus] = useState("");
   const [mnemonicInput, setMnemonicInput] = useState("");
   const [mnemonicStatus, setMnemonicStatus] = useState("");
   const [recoveryHints, setRecoveryHints] = useState("");
@@ -164,6 +167,21 @@ export default function HomePage() {
     }
   }
 
+  async function exportEncryptedBackup() {
+    if (!recoveredWallet) { setBackupStatus("ابتدا کیف‌پول را با فایل و رمز معتبر بازیابی کنید."); return; }
+    if (backupPassword.length < 12) { setBackupStatus("برای بکاپ جدید، رمز تازه با حداقل ۱۲ نویسه انتخاب کنید."); return; }
+    try {
+      const json = await new Wallet(recoveredWallet.privateKey).encrypt(backupPassword);
+      const blob = new Blob([json], {type:"application/json"});
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url; link.download = "crypto-recovery-ai-backup.json";
+      document.body.appendChild(link); link.click(); link.remove(); URL.revokeObjectURL(url);
+      setBackupStatus("بکاپ رمزگذاری‌شده جدید ساخته و برای ذخیره در دستگاه آماده شد. رمز انتخابی را در جای امن نگه دارید.");
+      setBackupPassword(""); setShowBackupPassword(false);
+    } catch { setBackupStatus("ساخت بکاپ رمزگذاری‌شده ناموفق بود."); }
+  }
+
   function verifyMnemonic() {
     const candidate = mnemonicInput.trim().toLowerCase().replace(/\s+/g, " ");
     if (!candidate) { setMnemonicStatus("عبارت بازیابی را در همین دستگاه وارد کنید."); return; }
@@ -252,7 +270,7 @@ export default function HomePage() {
               <label className={styles.fieldLabel}>رمز فایل (فقط محلی)</label><input className={styles.localInput} type="password" autoComplete="off" value={keystorePassword} onChange={e => setKeystorePassword(e.target.value)} placeholder="رمز را فقط اینجا وارد کنید"/>
               <button className={styles.actionButton} onClick={verifyKeystore}>آزمایش رمز روی دستگاه</button>
               {keystoreStatus && <div className={styles.notice}><LockKeyhole size={16}/><span>{keystoreStatus}</span></div>}
-              {recoveredWallet && <div className={styles.recoveredBox}><b>اطلاعات بازیابی‌شده روی همین دستگاه</b><small>آدرس عمومی: {recoveredWallet.address}</small><div className={styles.secretActions}><button className={styles.actionButton} onClick={() => setShowPrivateKey(v => !v)}>{showPrivateKey ? "پنهان‌کردن کلید خصوصی" : "نمایش کلید خصوصی برای من"}</button><button className={styles.clearButton} onClick={() => {setRecoveredWallet(null);setShowPrivateKey(false);setKeystoreStatus("اطلاعات بازیابی‌شده از حافظه صفحه پاک شد.");}}>پاک‌کردن</button></div>{showPrivateKey && <><code className={styles.secretValue} dir="ltr">{recoveredWallet.privateKey}</code><small className={styles.secretWarning}>این کلید هرگز نباید با شخص دیگری به اشتراک گذاشته شود؛ هرکس آن را داشته باشد می‌تواند دارایی را کنترل کند.</small></>}</div>}
+              {recoveredWallet && <div className={styles.recoveredBox}><b>اطلاعات بازیابی‌شده روی همین دستگاه</b><small>آدرس عمومی: {recoveredWallet.address}</small><div className={styles.secretActions}><button className={styles.actionButton} onClick={() => setShowPrivateKey(v => !v)}>{showPrivateKey ? "پنهان‌کردن کلید خصوصی" : "نمایش کلید خصوصی برای من"}</button><button className={styles.clearButton} onClick={() => {setRecoveredWallet(null);setShowPrivateKey(false);setKeystoreStatus("اطلاعات بازیابی‌شده از حافظه صفحه پاک شد.");}}>پاک‌کردن</button></div>{showPrivateKey && <><code className={styles.secretValue} dir="ltr">{recoveredWallet.privateKey}</code><small className={styles.secretWarning}>این کلید هرگز نباید با شخص دیگری به اشتراک گذاشته شود؛ هرکس آن را داشته باشد می‌تواند دارایی را کنترل کند.</small></>}<label className={styles.fieldLabel}>رمز تازه برای ساخت بکاپ رمزگذاری‌شده</label><div className={styles.secretActions}><input className={styles.localInput} type={showBackupPassword?"text":"password"} autoComplete="new-password" value={backupPassword} onChange={e=>setBackupPassword(e.target.value)} placeholder="حداقل ۱۲ نویسه"/><button className={styles.clearButton} onClick={()=>setShowBackupPassword(v=>!v)}>{showBackupPassword?"پنهان":"نمایش"}</button></div><button className={styles.actionButton} onClick={exportEncryptedBackup}>ساخت و ذخیره بکاپ رمزگذاری‌شده</button>{backupStatus&&<div className={styles.notice}><LockKeyhole size={16}/><span>{backupStatus}</span></div>}<small className={styles.secretWarning}>رمز اصلی فایل قبلی در برنامه نگهداری نمی‌شود و قابل نمایش نیست. اینجا فقط با رمز تازه‌ای که خودتان انتخاب می‌کنید، بکاپ جدید ساخته می‌شود.</small></div>}
             </section>
             <section className={styles.panel}><div className={styles.panelHead}><div><h2>اعتبارسنجی عبارت BIP39</h2><p>فعلاً واژه‌نامه انگلیسی؛ فقط بررسی checksum، نه بازیابی کلید.</p></div><span className={styles.step}>BIP39</span></div>
               <label className={styles.fieldLabel}>عبارت بازیابی را فقط در این کادر محلی وارد کنید</label><textarea className={styles.localTextarea} value={mnemonicInput} onChange={e => setMnemonicInput(e.target.value)} placeholder="کلمات را با فاصله وارد کنید؛ پس از بررسی پاک می‌شوند." rows={4} autoComplete="off" spellCheck={false}/>
