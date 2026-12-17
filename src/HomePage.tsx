@@ -1,7 +1,8 @@
 import React, { useMemo, useRef, useState } from "react";
 import { AlertTriangle, ArrowUpRight, CheckCircle2, ChevronLeft, CircleHelp, FileArchive, FileSearch, Fingerprint, FolderSearch, Gauge, KeyRound, LockKeyhole, Network, Plus, ScanLine, Shield, ShieldCheck, Wallet as WalletIcon, X } from "lucide-react";
 import styles from "./_index.module.css";
-import { Wallet } from "ethers";
+import { BrowserProvider, formatEther, parseEther, Wallet } from "ethers";
+import { inspectPublicAddress, NETWORKS, type NetworkKey, type AssetSnapshot } from "./walletEngine";
 import { validateMnemonic } from "@scure/bip39";
 import { wordlist } from "@scure/bip39/wordlists/english.js";
 import { generateRecoveryCandidates } from "./recoveryIntelligence";
@@ -41,6 +42,17 @@ export default function HomePage() {
   const [keystorePassword, setKeystorePassword] = useState("");
   const [keystoreStatus, setKeystoreStatus] = useState("");
   const [recoveredWallet, setRecoveredWallet] = useState<{address:string; privateKey:string} | null>(null);
+  const [wallets, setWallets] = useState<AssetSnapshot[]>([]);
+  const [selectedWallet, setSelectedWallet] = useState<AssetSnapshot | null>(null);
+  const [selectedNetwork, setSelectedNetwork] = useState<NetworkKey>("ethereum");
+  const [walletBusy, setWalletBusy] = useState(false);
+  const [walletMessage, setWalletMessage] = useState("");
+  const [connectedAddress, setConnectedAddress] = useState("");
+  const [txRecipient, setTxRecipient] = useState("");
+  const [txAmount, setTxAmount] = useState("");
+  const [txPreview, setTxPreview] = useState<{gas:string; fee:string} | null>(null);
+  const [txStatus, setTxStatus] = useState("");
+  const [txBusy, setTxBusy] = useState(false);
   const [showPrivateKey, setShowPrivateKey] = useState(false);
   const [mnemonicInput, setMnemonicInput] = useState("");
   const [mnemonicStatus, setMnemonicStatus] = useState("");
@@ -69,6 +81,71 @@ export default function HomePage() {
     setNotice(`${found.length} فایل انتخاب‌شده در همین دستگاه بررسی شد. فقط نام، اندازه و حداکثر ۴ کیلوبایت ابتدایی هر فایل خوانده شد؛ هیچ فایل آرشیوی استخراج و هیچ رمز عبوری حدس زده نشد.`);
   }
 
+  async function inspectAddress() {
+    if (!address.trim()) { setWalletMessage("ابتدا آدرس عمومی را وارد کنید."); return; }
+    setWalletBusy(true); setWalletMessage("در حال دریافت موجودی شبکه…");
+    try {
+      const snapshot = await inspectPublicAddress(address.trim(), selectedNetwork);
+      setWallets(prev => [snapshot, ...prev.filter(w => !(w.address.toLowerCase() === snapshot.address.toLowerCase() && w.network === snapshot.network))]);
+      setSelectedWallet(snapshot);
+      setWalletMessage("موجودی بومی شبکه دریافت شد. توکن‌های قراردادمحور هنوز در این نسخه فهرست نمی‌شوند.");
+      setTxPreview(null); setTxStatus("");
+    } catch (error) { setWalletMessage(error instanceof Error ? error.message : "بررسی آدرس ناموفق بود."); }
+    finally { setWalletBusy(false); }
+  }
+
+  async function connectExternalWallet() {
+    const ethereum = (window as unknown as { ethereum?: { request: (args:{method:string;params?:unknown[]})=>Promise<unknown> } }).ethereum;
+    if (!ethereum) { setTxStatus("کیف‌پول سازگار با EIP-1193 در این مرورگر پیدا نشد. برنامه را از مرورگر داخلی کیف‌پول باز کنید."); return; }
+    try {
+      const accounts = await ethereum.request({method:"eth_requestAccounts"}) as string[];
+      setConnectedAddress(accounts?.[0] ?? "");
+      setTxStatus(accounts?.[0] ? "کیف‌پول خارجی متصل شد؛ تأیید تراکنش همچنان داخل همان کیف‌پول انجام می‌شود." : "حسابی متصل نشد.");
+    } catch { setTxStatus("اتصال یا اجازه دسترسی در کیف‌پول لغو شد."); }
+  }
+
+  async function previewTransfer() {
+    if (!selectedWallet || NETWORKS[selectedWallet.network].kind !== "evm") { setTxStatus("ارسال در این نسخه فقط برای شبکه‌های EVM فعال است."); return; }
+    if (!connectedAddress || connectedAddress.toLowerCase() !== selectedWallet.address.toLowerCase()) { setTxStatus("ابتدا همان آدرس انتخاب‌شده را در کیف‌پول خارجی متصل کنید."); return; }
+    if (!txRecipient || !txAmount || !Number.isFinite(Number(txAmount)) || Number(txAmount) <= 0) { setTxStatus("مقصد و مقدار معتبر وارد کنید."); return; }
+    try {
+      const ethereum = (window as unknown as { ethereum?: unknown }).ethereum;
+      if (!ethereum) throw new Error("کیف‌پول خارجی متصل نیست.");
+      const provider = new BrowserProvider(ethereum as never);
+      const network = await provider.getNetwork();
+      if (Number(network.chainId) !== NETWORKS[selectedWallet.network].chainId) throw new Error("شبکه کیف‌پول خارجی با شبکه انتخاب‌شده یکی نیست.");
+      const signer = await provider.getSigner();
+      const value = parseEther(txAmount);
+      const gas = await signer.estimateGas({to:txRecipient,value});
+      const feeData = await provider.getFeeData();
+      const fee = gas * (feeData.maxFeePerGas ?? feeData.gasPrice ?? 0n);
+      setTxPreview({gas:gas.toString(),fee:formatEther(fee)});
+      setTxStatus("پیش‌نمایش آماده است. شبکه، مقصد، مقدار و کارمزد را بررسی کنید؛ ارسال هنوز انجام نشده است.");
+    } catch (error) { setTxPreview(null); setTxStatus(error instanceof Error ? error.message : "ساخت پیش‌نمایش ناموفق بود."); }
+  }
+
+  async function confirmTransfer() {
+    if (!selectedWallet || !txPreview || !connectedAddress || connectedAddress.toLowerCase() !== selectedWallet.address.toLowerCase()) return;
+    setTxBusy(true); setTxStatus("در انتظار تأیید نهایی در کیف‌پول متصل…");
+    try {
+      const ethereum = (window as unknown as { ethereum?: unknown }).ethereum;
+      if (!ethereum) throw new Error("کیف‌پول خارجی قطع شده است.");
+      const provider = new BrowserProvider(ethereum as never);
+      const network = await provider.getNetwork();
+      if (Number(network.chainId) !== NETWORKS[selectedWallet.network].chainId) throw new Error("شبکه تغییر کرده؛ دوباره پیش‌نمایش بگیرید.");
+      const signer = await provider.getSigner();
+      const signerAddress = await signer.getAddress();
+      if (signerAddress.toLowerCase() !== selectedWallet.address.toLowerCase()) throw new Error("حساب متصل با کیف‌پول انتخاب‌شده مطابقت ندارد.");
+      const tx = await signer.sendTransaction({to:txRecipient,value:parseEther(txAmount)});
+      setTxStatus("تراکنش ارسال شد؛ در انتظار تأیید شبکه: "+tx.hash);
+      const receipt = await tx.wait();
+      setTxStatus(receipt?.status === 1 ? "انتقال تأیید شد: "+tx.hash : "تراکنش ناموفق بود: "+tx.hash);
+      setTxPreview(null);
+      await inspectPublicAddress(selectedWallet.address,selectedWallet.network).then(snapshot => {setSelectedWallet(snapshot);setWallets(prev=>[snapshot,...prev.filter(w=>!(w.address.toLowerCase()===snapshot.address.toLowerCase()&&w.network===snapshot.network))]);});
+    } catch (error) { setTxStatus(error instanceof Error ? error.message : "انتقال انجام نشد."); }
+    finally { setTxBusy(false); }
+  }
+
   async function verifyKeystore() {
     if (!keystoreFile || !keystorePassword) { setKeystoreStatus("فایل Keystore و رمز آن را وارد کنید."); return; }
     setRecoveredWallet(null); setShowPrivateKey(false);
@@ -77,6 +154,8 @@ export default function HomePage() {
       const json = await keystoreFile.text();
       const wallet = await Wallet.fromEncryptedJson(json, keystorePassword);
       setRecoveredWallet({address:wallet.address, privateKey:wallet.privateKey});
+      setAddress(wallet.address); setSelectedNetwork("ethereum");
+      void inspectPublicAddress(wallet.address,"ethereum").then(snapshot => {setSelectedWallet(snapshot);setWallets(prev=>[snapshot,...prev.filter(w=>!(w.address.toLowerCase()===snapshot.address.toLowerCase()&&w.network===snapshot.network))]);}).catch(()=>{});
       setKeystoreStatus("رمز صحیح است. آدرس بازیابی شد؛ کلید خصوصی فقط با درخواست صریح شما در همین صفحه نمایش داده می‌شود.");
     } catch {
       setKeystoreStatus("رمز نادرست است یا فایل با قالب پشتیبانی‌شده سازگار نیست.");
@@ -118,6 +197,8 @@ export default function HomePage() {
         try {
           const wallet = await Wallet.fromEncryptedJson(json, candidates[i]);
           setRecoveredWallet({ address: wallet.address, privateKey: wallet.privateKey });
+          setAddress(wallet.address); setSelectedNetwork("ethereum");
+          void inspectPublicAddress(wallet.address,"ethereum").then(snapshot => {setSelectedWallet(snapshot);setWallets(prev=>[snapshot,...prev.filter(w=>!(w.address.toLowerCase()===snapshot.address.toLowerCase()&&w.network===snapshot.network))]);}).catch(()=>{});
           setRecoveryStatus(`رمز در گزینه ${i + 1} از ${candidates.length} پیدا شد. رمز از حافظه موقت برنامه پاک شد؛ کلید فقط با درخواست شما نمایش داده می‌شود.`);
           return;
         } catch { /* Wrong candidate or unsupported keystore: continue locally. */ }
@@ -195,11 +276,37 @@ export default function HomePage() {
           </section>
         </>}
 
-        {active === "address" && <section className={styles.panel}><div className={styles.panelHead}><div><h2>بررسی آدرس عمومی</h2><p>آدرس عمومی را وارد کنید؛ هرگز کلید خصوصی یا عبارت بازیابی را وارد نکنید.</p></div><span className={styles.step}>PUBLIC DATA</span></div><label className={styles.fieldLabel}>آدرس کیف‌پول عمومی</label><div className={styles.addressForm}><input value={address} onChange={e => setAddress(e.target.value)} placeholder="آدرس عمومی را وارد کنید…"/><button onClick={() => setNotice(address.trim() ? "آدرس ثبت شد؛ اتصال به سرویس‌های داده زنجیره هنوز در این نسخه فعال نشده است." : "ابتدا یک آدرس عمومی وارد کنید.")}>بررسی آدرس <ArrowUpRight size={16}/></button></div><div className={styles.notice}><AlertTriangle size={16}/><span>از روی آدرس عمومی نمی‌توان کلید خصوصی یا رمز کیف‌پول را استخراج کرد. نمایش داده زنجیره در این نسخه هنوز به API زنده متصل نیست.</span></div></section>}
+        {active === "address" && <>
+          <section className={styles.panel}>
+            <div className={styles.panelHead}><div><h2>شناسایی کیف‌پول و موجودی شبکه</h2><p>آدرس عمومی را انتخاب کنید؛ اطلاعات فقط‌خواندنی از RPC عمومی دریافت می‌شود.</p></div><span className={styles.step}>ASSET SCANNER</span></div>
+            <label className={styles.fieldLabel}>شبکه</label>
+            <select className={styles.localInput} value={selectedNetwork} onChange={e=>{setSelectedNetwork(e.target.value as NetworkKey);setTxPreview(null);}}>{Object.entries(NETWORKS).map(([key,n])=><option key={key} value={key}>{n.label} · {n.symbol}</option>)}</select>
+            <label className={styles.fieldLabel}>آدرس عمومی کیف‌پول</label>
+            <div className={styles.addressForm}><input value={address} onChange={e=>setAddress(e.target.value)} placeholder="آدرس عمومی را وارد کنید…"/><button onClick={inspectAddress} disabled={walletBusy}>{walletBusy?"در حال بررسی…":"بررسی موجودی"} <ArrowUpRight size={16}/></button></div>
+            {walletMessage && <div className={styles.notice}><AlertTriangle size={16}/><span>{walletMessage}</span></div>}
+            {wallets.length>0 && <div className={styles.walletList}>{wallets.map((w,i)=><button className={styles.walletCard} key={w.network+":"+w.address} onClick={()=>{setSelectedWallet(w);setAddress(w.address);setSelectedNetwork(w.network);setTxPreview(null);}}><span><b>{NETWORKS[w.network].label}</b><small dir="ltr">{w.address.slice(0,10)}…{w.address.slice(-8)}</small></span><strong>{w.balance} {w.symbol}</strong></button>)}</div>}
+          </section>
+          {selectedWallet && <section className={styles.panel}>
+            <div className={styles.panelHead}><div><h2>جزئیات کیف‌پول انتخاب‌شده</h2><p>{selectedWallet.networkName} · داده عمومی · {new Date(selectedWallet.checkedAt).toLocaleString("fa-IR")}</p></div><span className={styles.step}>WATCH ONLY</span></div>
+            <div className={styles.assetBalance}><small>موجودی بومی شبکه</small><strong>{selectedWallet.balance} {selectedWallet.symbol}</strong><small dir="ltr">{selectedWallet.address}</small></div>
+            <div className={styles.notice}><ShieldCheck size={16}/><span>این نتیجه فقط موجودی دارایی بومی شبکه را نشان می‌دهد؛ فهرست کامل توکن‌ها، NFTها و ارزش دلاری هنوز در این نسخه فعال نیست.</span></div>
+            <div className={styles.transferPanel}>
+              <div className={styles.panelHead}><div><h3>انتقال دارایی</h3><p>ارسال فقط از طریق کیف‌پول خارجی متصل و پس از تأیید در همان کیف‌پول.</p></div></div>
+              <button className={styles.actionButton} onClick={connectExternalWallet}>اتصال کیف‌پول برای تأیید انتقال</button>
+              {connectedAddress && <div className={styles.notice}><ShieldCheck size={16}/><span>حساب متصل: {connectedAddress}</span></div>}
+              <label className={styles.fieldLabel}>آدرس مقصد</label><input className={styles.localInput} value={txRecipient} onChange={e=>{setTxRecipient(e.target.value);setTxPreview(null);}} placeholder="آدرس عمومی مقصد"/>
+              <label className={styles.fieldLabel}>مقدار {selectedWallet.symbol}</label><input className={styles.localInput} inputMode="decimal" value={txAmount} onChange={e=>{setTxAmount(e.target.value);setTxPreview(null);}} placeholder="مثلاً 0.01"/>
+              <button className={styles.actionButton} onClick={previewTransfer} disabled={txBusy}>محاسبه کارمزد و پیش‌نمایش</button>
+              {txPreview && <div className={styles.transferReview}><b>بازبینی پیش از ارسال</b><span>شبکه: {selectedWallet.networkName}</span><span>مقصد: {txRecipient}</span><span>مقدار: {txAmount} {selectedWallet.symbol}</span><span>کارمزد تقریبی: {txPreview.fee} {selectedWallet.symbol}</span><button className={styles.actionButton} onClick={confirmTransfer} disabled={txBusy}>{txBusy?"در حال ارسال…":"تأیید نهایی و درخواست ارسال در کیف‌پول"}</button></div>}
+              {txStatus && <div className={styles.notice}><AlertTriangle size={16}/><span>{txStatus}</span></div>}
+              <div className={styles.notice}><LockKeyhole size={16}/><span>برنامه کلید خصوصی کیف‌پول متصل را دریافت نمی‌کند. امضا و تأیید نهایی در رابط کیف‌پول شما انجام می‌شود. در این نسخه فقط انتقال دارایی بومی شبکه‌های EVM فعال است؛ Bitcoin و Solana فعلاً فقط موجودی‌خوانی دارند.</span></div>
+            </div>
+          </section>}
+        </>}
 
         {active === "guide" && <section className={styles.panel}><div className={styles.panelHead}><div><h2>چک‌لیست بازیابی امن</h2><p>مراحل پیشنهادی برای بازیابی کیف‌پول متعلق به خودتان</p></div></div>{["نسخه‌های پشتیبان قدیمی را در حافظه‌ها و دستگاه‌های خود پیدا کنید.","نام فایل، تاریخ ایجاد و نرم‌افزار سازنده بکاپ را مشخص کنید.","رمزهای احتمالی را فقط به‌صورت محلی و در نرم‌افزار معتبر کیف‌پول آزمایش کنید.","از فایل اصلی یک کپی فقط‌خواندنی تهیه کنید و روی نسخه کپی کار کنید.","پس از بازیابی، دارایی را به کیف‌پول امن جدید منتقل کنید؛ ابتدا مالکیت و مقصد را بررسی کنید."].map((s,i)=><div className={styles.checkRow} key={s}><span>{String(i+1).padStart(2,"0")}</span><p>{s}</p><CheckCircle2 size={17}/></div>)}</section>}
 
-        {active === "security" && <section className={styles.panel}><div className={styles.panelHead}><div><h2>مرکز امنیت و محدودیت‌ها</h2><p>کنترل اطلاعات حساس و شفافیت قابلیت‌ها</p></div></div><div className={styles.securityGrid}><div className={styles.securityItem}><ShieldCheck/><b>عدم ارسال اسرار</b><p>عبارت بازیابی، رمز و کلید خصوصی نباید در چت یا سرور وارد شوند.</p></div><div className={styles.securityItem}><LockKeyhole/><b>انتخاب آگاهانه فایل</b><p>اسکن فقط روی فایل‌ها یا پوشه‌هایی انجام می‌شود که خودتان انتخاب کرده‌اید؛ سیستم‌عامل دسترسی مخفی و سراسری نمی‌دهد.</p></div><div className={styles.securityItem}><AlertTriangle/><b>بدون تضمین شکستن رمز</b><p>هیچ ابزاری قادر به بازکردن تضمینی تمام کیف‌پول‌ها نیست.</p></div><div className={styles.securityItem}><X/><b>تراکنش غیرفعال</b><p>امضای تراکنش، ارسال، دریافت و انتقال دارایی در این نسخه وجود ندارد.</p></div></div><div className={styles.notice}><Shield size={16}/><span>این نسخه شناسایی سرآیند فایل، رمزگشایی محلی Ethereum Keystore و اعتبارسنجی BIP39 را در مرورگر پیاده می‌کند. استخراج امن آرشیوها، رمزگشایی wallet.dat، بازیابی خودکار رمز و اتصال زنده شبکه‌ها هنوز پیاده‌سازی و آزمون نشده‌اند.</span></div></section>}
+        {active === "security" && <section className={styles.panel}><div className={styles.panelHead}><div><h2>مرکز امنیت و محدودیت‌ها</h2><p>کنترل اطلاعات حساس و شفافیت قابلیت‌ها</p></div></div><div className={styles.securityGrid}><div className={styles.securityItem}><ShieldCheck/><b>عدم ارسال اسرار</b><p>عبارت بازیابی، رمز و کلید خصوصی نباید در چت یا سرور وارد شوند.</p></div><div className={styles.securityItem}><LockKeyhole/><b>انتخاب آگاهانه فایل</b><p>اسکن فقط روی فایل‌ها یا پوشه‌هایی انجام می‌شود که خودتان انتخاب کرده‌اید؛ سیستم‌عامل دسترسی مخفی و سراسری نمی‌دهد.</p></div><div className={styles.securityItem}><AlertTriangle/><b>بدون تضمین شکستن رمز</b><p>هیچ ابزاری قادر به بازکردن تضمینی تمام کیف‌پول‌ها نیست.</p></div><div className={styles.securityItem}><Network/><b>انتقال با تأیید کیف‌پول</b><p>ارسال بومی شبکه‌های EVM پس از پیش‌نمایش و تأیید داخل کیف‌پول خارجی انجام می‌شود.</p></div></div><div className={styles.notice}><Shield size={16}/><span>این نسخه شناسایی فایل، رمزگشایی محلی Ethereum Keystore، اعتبارسنجی BIP39 و خواندن موجودی بومی ۹ شبکه EVM به‌علاوه Bitcoin و Solana را فراهم می‌کند. توکن‌ها، NFTها، شبکه‌های غیر EVM برای انتقال و بازیابی عمومی همه قالب‌ها هنوز کامل نیستند.</span></div></section>}
       </div>
       <footer className={styles.footer}><span>CRYPTO RECOVERY AI</span><span>ابزار کمکی بازیابی · مسئولیت کنترل کلیدها با مالک کیف‌پول است</span></footer>
     </section>
