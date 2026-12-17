@@ -5,7 +5,7 @@ import { BrowserProvider, Contract, formatEther, parseEther, parseUnits, Wallet 
 import { inspectPublicAddress, NETWORKS, type NetworkKey, type AssetSnapshot } from "./walletEngine";
 import { validateMnemonic } from "@scure/bip39";
 import { wordlist } from "@scure/bip39/wordlists/english.js";
-import { generateRecoveryCandidates } from "./recoveryIntelligence";
+import { generateRecoveryCandidates, inspectKeystoreMetadata } from "./recoveryIntelligence";
 
 type ScanFile = { name: string; size: number; kind: string; confidence: string; modified: string };
 
@@ -67,6 +67,7 @@ export default function HomePage() {
   const [recoveryCandidates, setRecoveryCandidates] = useState<string[]>([]);
   const [recoveryStatus, setRecoveryStatus] = useState("");
   const [recoveryBusy, setRecoveryBusy] = useState(false);
+  const [recoveryFileProfile, setRecoveryFileProfile] = useState<ReturnType<typeof inspectKeystoreMetadata> | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   const folderInput = useRef<HTMLInputElement>(null);
 
@@ -227,7 +228,7 @@ export default function HomePage() {
   }
 
   function buildRecoveryCandidates() {
-    const generated = generateRecoveryCandidates(recoveryHints, 20);
+    const generated = generateRecoveryCandidates(recoveryHints, 80);
     setRecoveryCandidates(generated);
     setRecoveryStatus(generated.length
       ? `${generated.length} رمز احتمالی از سرنخ‌های واردشده ساخته شد؛ همه پردازش‌ها محلی هستند.`
@@ -236,14 +237,17 @@ export default function HomePage() {
 
   async function tryRecoveryCandidates() {
     if (!keystoreFile) { setRecoveryStatus("ابتدا فایل Keystore متعلق به خودتان را انتخاب کنید."); return; }
-    const candidates = recoveryCandidates.length ? recoveryCandidates : generateRecoveryCandidates(recoveryHints, 20);
+    const candidates = recoveryCandidates.length ? recoveryCandidates : generateRecoveryCandidates(recoveryHints, 80);
     if (!candidates.length) { setRecoveryStatus("ابتدا سرنخ‌ها را وارد و گزینه‌های احتمالی را بسازید."); return; }
     setRecoveryBusy(true);
     setRecoveredWallet(null);
     setShowPrivateKey(false);
-    setRecoveryStatus(`آزمایش محلی ${candidates.length} گزینه محدود روی فایل انتخاب‌شده آغاز شد…`);
+    setRecoveryStatus(`آزمایش محلی ${candidates.length} گزینه هدفمند روی فایل انتخاب‌شده آغاز شد؛ هیچ درخواست شبکه‌ای انجام نمی‌شود…`);
     try {
       const json = await keystoreFile.text();
+      const profile = inspectKeystoreMetadata(json);
+      setRecoveryFileProfile(profile);
+      if (!profile.valid) throw new Error(profile.note);
       for (let i = 0; i < candidates.length; i++) {
         try {
           const wallet = await Wallet.fromEncryptedJson(json, candidates[i]);
@@ -256,6 +260,8 @@ export default function HomePage() {
         } catch { /* Wrong candidate or unsupported keystore: continue locally. */ }
       }
       setRecoveryStatus(`هیچ‌یک از ${candidates.length} گزینه محدود جواب نداد. سرنخ‌های دقیق‌تر یا بکاپ دیگری لازم است.`);
+    } catch (error) {
+      setRecoveryStatus(error instanceof Error ? error.message : "تحلیل فایل یا آزمون محلی ناموفق بود.");
     } finally {
       setRecoveryBusy(false);
       setRecoveryCandidates([]);
@@ -313,7 +319,7 @@ export default function HomePage() {
             </section>
           </div>
           <section className={styles.panel}>
-            <div className={styles.panelHead}><div><h2>موتور هوشمند سرنخ‌یابی رمز</h2><p>ساخت و آزمون حداکثر ۲۰ گزینه هدفمند، فقط روی Keystore انتخاب‌شده و در همین دستگاه.</p></div><span className={styles.step}>LOCAL RECOVERY</span></div>
+            <div className={styles.panelHead}><div><h2>موتور هوشمند تحلیل و بازیابی رمز</h2><p>تحلیل ساختار فایل و آزمون حداکثر ۸۰ گزینه هدفمند ساخته‌شده از سرنخ‌های مالک، فقط روی فایل انتخاب‌شده و در همین دستگاه.</p></div><span className={styles.step}>LOCAL RECOVERY</span></div>
             <label className={styles.fieldLabel}>سرنخ‌های غیرحساس که خودتان به خاطر دارید</label>
             <textarea className={styles.localTextarea} value={recoveryHints} onChange={e => setRecoveryHints(e.target.value)} placeholder="مثلاً چند واژه مرتبط، نام مستعار قدیمی، سال تقریبی یا الگوی جداکننده؛ اطلاعات محرمانه را اینجا ننویسید." rows={3}/>
             <div className={styles.secretActions}>
@@ -321,7 +327,8 @@ export default function HomePage() {
               <button className={styles.actionButton} onClick={tryRecoveryCandidates} disabled={recoveryBusy || !keystoreFile}>{recoveryBusy ? "در حال آزمایش محلی…" : "آزمایش گزینه‌ها روی Keystore"}</button>
             </div>
             {recoveryStatus && <div className={styles.notice}><LockKeyhole size={16}/><span>{recoveryStatus}</span></div>}
-            <div className={styles.notice}><ShieldCheck size={16}/><span>این موتور فقط از سرنخ‌هایی که خودتان وارد می‌کنید، گونه‌های ساده نوشتاری و پسوندهای محدود می‌سازد. هیچ حمله نامحدود، واژه‌نامه مخفی یا ارسال اطلاعاتی وجود ندارد؛ رمزهای آزمایش‌شده در رابط نمایش داده نمی‌شوند.</span></div>
+            {recoveryFileProfile && <div className={styles.tokenList}><div className={styles.tokenHeading}>گزارش فنی فایل رمزگذاری‌شده</div><div className={styles.tokenRow}><span><b>{recoveryFileProfile.format}</b><small>قالب و ساختار</small></span><strong>{recoveryFileProfile.valid?"شناسایی شد":"نامشخص"}</strong></div>{recoveryFileProfile.cipher && <div className={styles.tokenRow}><span><b>Cipher</b><small>{recoveryFileProfile.cipher}</small></span><strong>—</strong></div>}{recoveryFileProfile.kdf && <div className={styles.tokenRow}><span><b>KDF</b><small>{recoveryFileProfile.kdf} · dklen {recoveryFileProfile.dklen ?? "?"}</small></span><strong>{recoveryFileProfile.n ? "scrypt":"—"}</strong></div>}{recoveryFileProfile.n && <div className={styles.tokenRow}><span><b>پارامترهای scrypt</b><small>r={recoveryFileProfile.r} · p={recoveryFileProfile.p}</small></span><strong>N={recoveryFileProfile.n}</strong></div>}<small>{recoveryFileProfile.note}</small></div>}
+            <div className={styles.notice}><ShieldCheck size={16}/><span>موتور قالب، Cipher و KDF را از فایل انتخاب‌شده شناسایی می‌کند و حداکثر ۸۰ رمز هدفمند از سرنخ‌ها، حالت حروف، جداکننده‌ها و پسوندهای محدود می‌سازد. آزمون فقط آفلاین روی فایل انتخاب‌شده انجام می‌شود؛ حدس نامحدود یا شکستن رمزنگاری قوی وعده داده نمی‌شود.</span></div>
           </section>
           <section className={styles.panel + " " + styles.results}><div className={styles.panelHead}><div><h2>نتایج اسکن</h2><p>نتایج شناسایی اولیه فایل‌های انتخاب‌شده</p></div><span className={styles.count}>{files.length.toLocaleString("fa-IR")} مورد</span></div>
             {files.length === 0 ? <div className={styles.empty}><div><ScanLine size={25}/></div><b>هنوز فایلی بررسی نشده است</b><span>برای شروع، فایل بکاپ را از حافظه خود انتخاب کنید.</span></div> : <div className={styles.fileList}>{files.map((f, i) => <div className={styles.fileRow} key={`${f.name}-${i}`}><div className={styles.fileIcon}><FileArchive size={18}/></div><div className={styles.fileInfo}><b>{f.name}</b><small>{f.kind} · {f.modified}</small></div><span className={styles.confidence}>{f.confidence}</span><small>{(f.size / 1024).toFixed(1)} KB</small></div>)}</div>}
