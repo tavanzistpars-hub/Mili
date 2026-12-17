@@ -4,7 +4,7 @@ Privacy-first wallet recovery assistant. This repository contains a portable web
 
 ## Build locally
 ```bash
-npm ci
+npm install
 npm run build
 ```
 
