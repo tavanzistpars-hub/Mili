@@ -59,8 +59,8 @@ export default function HomePage() {
     setNotice("در حال بررسی محلی نام، اندازه و سرآیند فایل‌های انتخاب‌شده…");
     const found: ScanFile[] = [];
     for (const file of Array.from(list).slice(0, 100)) {
-      let header = "";
-      try { header = new TextDecoder().decode(await file.slice(0, 2048).arrayBuffer()); } catch {}
+      let header = new Uint8Array();
+      try { header = new Uint8Array(await file.slice(0, 4096).arrayBuffer()); } catch {}
       const [kind, confidence] = classifyFile(file.name, header);
       found.push({ name: file.name, size: file.size, kind, confidence, modified: new Date(file.lastModified).toLocaleDateString("fa-IR") });
     }
