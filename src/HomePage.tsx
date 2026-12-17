@@ -264,7 +264,7 @@ export default function HomePage() {
 
   const nav = [
     { id: "scan", label: "اسکن فایل‌ها", icon: FolderSearch },
-    { id: "address", label: "بررسی آدرس عمومی", icon: Network },
+    { id: "address", label: "کیف‌پول‌ها و دارایی‌ها", icon: Network },
     { id: "guide", label: "راهنمای بازیابی", icon: CircleHelp },
     { id: "security", label: "مرکز امنیت", icon: ShieldCheck },
   ];
@@ -341,6 +341,7 @@ export default function HomePage() {
           {selectedWallet && <section className={styles.panel}>
             <div className={styles.panelHead}><div><h2>جزئیات کیف‌پول انتخاب‌شده</h2><p>{selectedWallet.networkName} · داده عمومی · {new Date(selectedWallet.checkedAt).toLocaleString("fa-IR")}</p></div><span className={styles.step}>WATCH ONLY</span></div>
             <div className={styles.assetBalance}><small>موجودی بومی شبکه</small><strong>{selectedWallet.balance} {selectedWallet.symbol}</strong><small dir="ltr">{selectedWallet.address}</small></div>
+            <button className={styles.actionButton} onClick={()=>setActive("scan")}>بازگشایی با فایل پشتیبان یا عبارت بازیابی</button>
             <div className={styles.tokenList}><div className={styles.tokenHeading}>دارایی‌های توکنی شناسایی‌شده</div>{selectedWallet.tokens.length ? selectedWallet.tokens.map(token=><div className={styles.tokenRow} key={token.contract}><span><b>{token.symbol}</b><small>{token.name}</small><small dir="ltr">{token.contract}</small></span><strong>{token.balance}</strong></div>) : <div className={styles.emptyToken}>توکن دارای موجودی از نمایه‌گر عمومی دریافت نشد.</div>}</div>
             <div className={styles.notice}><ShieldCheck size={16}/><span>{selectedWallet.tokenScanStatus} · این فهرست موجودی عمومی است و مالکیت یا امکان خرج‌کردن را اثبات نمی‌کند.</span></div>
             <div className={styles.transferPanel}>
