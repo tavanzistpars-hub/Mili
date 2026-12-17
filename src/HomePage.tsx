@@ -1,7 +1,7 @@
 import React, { useMemo, useRef, useState } from "react";
 import { AlertTriangle, ArrowUpRight, CheckCircle2, ChevronLeft, CircleHelp, FileArchive, FileSearch, Fingerprint, FolderSearch, Gauge, KeyRound, LockKeyhole, Network, Plus, ScanLine, Shield, ShieldCheck, Wallet as WalletIcon, X } from "lucide-react";
 import styles from "./_index.module.css";
-import { BrowserProvider, formatEther, parseEther, Wallet } from "ethers";
+import { BrowserProvider, Contract, formatEther, parseEther, parseUnits, Wallet } from "ethers";
 import { inspectPublicAddress, NETWORKS, type NetworkKey, type AssetSnapshot } from "./walletEngine";
 import { validateMnemonic } from "@scure/bip39";
 import { wordlist } from "@scure/bip39/wordlists/english.js";
@@ -40,6 +40,9 @@ export default function HomePage() {
   const [notice, setNotice] = useState("فایل‌ها فقط پس از انتخاب شما بررسی می‌شوند؛ هیچ عبارت بازیابی یا کلید خصوصی ارسال نمی‌شود.");
   const [keystoreFile, setKeystoreFile] = useState<File | null>(null);
   const [keystorePassword, setKeystorePassword] = useState("");
+  const [showKeystorePassword, setShowKeystorePassword] = useState(false);
+  const [originalBackupText, setOriginalBackupText] = useState("");
+  const [showOriginalBackup, setShowOriginalBackup] = useState(false);
   const [keystoreStatus, setKeystoreStatus] = useState("");
   const [recoveredWallet, setRecoveredWallet] = useState<{address:string; privateKey:string} | null>(null);
   const [wallets, setWallets] = useState<AssetSnapshot[]>([]);
@@ -50,7 +53,8 @@ export default function HomePage() {
   const [connectedAddress, setConnectedAddress] = useState("");
   const [txRecipient, setTxRecipient] = useState("");
   const [txAmount, setTxAmount] = useState("");
-  const [txPreview, setTxPreview] = useState<{gas:string; fee:string} | null>(null);
+  const [txAsset, setTxAsset] = useState("native");
+  const [txPreview, setTxPreview] = useState<{gas:string; fee:string; asset:string} | null>(null);
   const [txStatus, setTxStatus] = useState("");
   const [txBusy, setTxBusy] = useState(false);
   const [showPrivateKey, setShowPrivateKey] = useState(false);
@@ -91,8 +95,8 @@ export default function HomePage() {
       const snapshot = await inspectPublicAddress(address.trim(), selectedNetwork);
       setWallets(prev => [snapshot, ...prev.filter(w => !(w.address.toLowerCase() === snapshot.address.toLowerCase() && w.network === snapshot.network))]);
       setSelectedWallet(snapshot);
-      setWalletMessage("موجودی بومی شبکه دریافت شد. توکن‌های قراردادمحور هنوز در این نسخه فهرست نمی‌شوند.");
-      setTxPreview(null); setTxStatus("");
+      setWalletMessage("موجودی بومی و دارایی‌های توکنی قابل‌شناسایی دریافت شدند.");
+      setTxPreview(null); setTxStatus(""); setTxAsset("native");
     } catch (error) { setWalletMessage(error instanceof Error ? error.message : "بررسی آدرس ناموفق بود."); }
     finally { setWalletBusy(false); }
   }
@@ -100,10 +104,17 @@ export default function HomePage() {
   async function connectExternalWallet() {
     const ethereum = (window as unknown as { ethereum?: { request: (args:{method:string;params?:unknown[]})=>Promise<unknown> } }).ethereum;
     if (!ethereum) { setTxStatus("کیف‌پول سازگار با EIP-1193 در این مرورگر پیدا نشد. برنامه را از مرورگر داخلی کیف‌پول باز کنید."); return; }
+    if (!selectedWallet || NETWORKS[selectedWallet.network].kind !== "evm") { setTxStatus("برای بازکردن و اتصال، ابتدا یک آدرس EVM را انتخاب کنید."); return; }
     try {
       const accounts = await ethereum.request({method:"eth_requestAccounts"}) as string[];
-      setConnectedAddress(accounts?.[0] ?? "");
-      setTxStatus(accounts?.[0] ? "کیف‌پول خارجی متصل شد؛ تأیید تراکنش همچنان داخل همان کیف‌پول انجام می‌شود." : "حسابی متصل نشد.");
+      const account = accounts?.[0] ?? "";
+      if (!account || account.toLowerCase() !== selectedWallet.address.toLowerCase()) {
+        setConnectedAddress("");
+        setTxStatus("آدرس کیف‌پول متصل با کیف‌پول انتخاب‌شده یکی نیست؛ دسترسی باز نشد.");
+        return;
+      }
+      setConnectedAddress(account);
+      setTxStatus("کیف‌پول انتخاب‌شده در افزونه/برنامه کیف‌پول شما باز و تطبیق داده شد. کلید خصوصی به این برنامه منتقل نشده است.");
     } catch { setTxStatus("اتصال یا اجازه دسترسی در کیف‌پول لغو شد."); }
   }
 
@@ -118,11 +129,18 @@ export default function HomePage() {
       const network = await provider.getNetwork();
       if (Number(network.chainId) !== NETWORKS[selectedWallet.network].chainId) throw new Error("شبکه کیف‌پول خارجی با شبکه انتخاب‌شده یکی نیست.");
       const signer = await provider.getSigner();
-      const value = parseEther(txAmount);
-      const gas = await signer.estimateGas({to:txRecipient,value});
+      let gas: bigint;
+      if (txAsset === "native") {
+        gas = await signer.estimateGas({to:txRecipient,value:parseEther(txAmount)});
+      } else {
+        const token = selectedWallet.tokens.find(item=>item.contract.toLowerCase()===txAsset.toLowerCase());
+        if (!token) throw new Error("توکن انتخاب‌شده در فهرست این کیف‌پول نیست.");
+        const contract = new Contract(token.contract,["function transfer(address to,uint256 amount) returns (bool)"],signer);
+        gas = await contract.getFunction("transfer").estimateGas(txRecipient,parseUnits(txAmount,token.decimals));
+      }
       const feeData = await provider.getFeeData();
       const fee = gas * (feeData.maxFeePerGas ?? feeData.gasPrice ?? 0n);
-      setTxPreview({gas:gas.toString(),fee:formatEther(fee)});
+      setTxPreview({gas:gas.toString(),fee:formatEther(fee),asset:txAsset});
       setTxStatus("پیش‌نمایش آماده است. شبکه، مقصد، مقدار و کارمزد را بررسی کنید؛ ارسال هنوز انجام نشده است.");
     } catch (error) { setTxPreview(null); setTxStatus(error instanceof Error ? error.message : "ساخت پیش‌نمایش ناموفق بود."); }
   }
@@ -139,7 +157,15 @@ export default function HomePage() {
       const signer = await provider.getSigner();
       const signerAddress = await signer.getAddress();
       if (signerAddress.toLowerCase() !== selectedWallet.address.toLowerCase()) throw new Error("حساب متصل با کیف‌پول انتخاب‌شده مطابقت ندارد.");
-      const tx = await signer.sendTransaction({to:txRecipient,value:parseEther(txAmount)});
+      let tx;
+      if (txPreview.asset === "native") {
+        tx = await signer.sendTransaction({to:txRecipient,value:parseEther(txAmount)});
+      } else {
+        const token = selectedWallet.tokens.find(item=>item.contract.toLowerCase()===txPreview.asset.toLowerCase());
+        if (!token) throw new Error("توکن انتخاب‌شده دیگر در فهرست موجود نیست؛ دوباره موجودی را بررسی کنید.");
+        const contract = new Contract(token.contract,["function transfer(address to,uint256 amount) returns (bool)"],signer);
+        tx = await contract.getFunction("transfer")(txRecipient,parseUnits(txAmount,token.decimals));
+      }
       setTxStatus("تراکنش ارسال شد؛ در انتظار تأیید شبکه: "+tx.hash);
       const receipt = await tx.wait();
       setTxStatus(receipt?.status === 1 ? "انتقال تأیید شد: "+tx.hash : "تراکنش ناموفق بود: "+tx.hash);
@@ -157,6 +183,7 @@ export default function HomePage() {
       const json = await keystoreFile.text();
       const wallet = await Wallet.fromEncryptedJson(json, keystorePassword);
       setRecoveredWallet({address:wallet.address, privateKey:wallet.privateKey});
+      setOriginalBackupText(json); setShowOriginalBackup(false);
       setAddress(wallet.address); setSelectedNetwork("ethereum");
       void inspectPublicAddress(wallet.address,"ethereum").then(snapshot => {setSelectedWallet(snapshot);setWallets(prev=>[snapshot,...prev.filter(w=>!(w.address.toLowerCase()===snapshot.address.toLowerCase()&&w.network===snapshot.network))]);}).catch(()=>{});
       setKeystoreStatus("رمز صحیح است. آدرس بازیابی شد؛ کلید خصوصی فقط با درخواست صریح شما در همین صفحه نمایش داده می‌شود.");
@@ -215,6 +242,7 @@ export default function HomePage() {
         try {
           const wallet = await Wallet.fromEncryptedJson(json, candidates[i]);
           setRecoveredWallet({ address: wallet.address, privateKey: wallet.privateKey });
+          setOriginalBackupText(json); setShowOriginalBackup(false);
           setAddress(wallet.address); setSelectedNetwork("ethereum");
           void inspectPublicAddress(wallet.address,"ethereum").then(snapshot => {setSelectedWallet(snapshot);setWallets(prev=>[snapshot,...prev.filter(w=>!(w.address.toLowerCase()===snapshot.address.toLowerCase()&&w.network===snapshot.network))]);}).catch(()=>{});
           setRecoveryStatus(`رمز در گزینه ${i + 1} از ${candidates.length} پیدا شد. رمز از حافظه موقت برنامه پاک شد؛ کلید فقط با درخواست شما نمایش داده می‌شود.`);
@@ -267,10 +295,10 @@ export default function HomePage() {
           <div className={styles.scanGrid}>
             <section className={styles.panel}><div className={styles.panelHead}><div><h2>بررسی رمز Keystore اتریوم</h2><p>فایل و رمز فقط در مرورگر همین دستگاه پردازش می‌شوند.</p></div><span className={styles.step}>LOCAL DECRYPT</span></div>
               <label className={styles.fieldLabel}>فایل JSON کیف‌پول</label><input className={styles.localInput} type="file" accept=".json,application/json" onChange={e => setKeystoreFile(e.target.files?.[0] ?? null)}/>
-              <label className={styles.fieldLabel}>رمز فایل (فقط محلی)</label><input className={styles.localInput} type="password" autoComplete="off" value={keystorePassword} onChange={e => setKeystorePassword(e.target.value)} placeholder="رمز را فقط اینجا وارد کنید"/>
+              <label className={styles.fieldLabel}>رمز فایل (فقط محلی)</label><div className={styles.secretActions}><input className={styles.localInput} type={showKeystorePassword?"text":"password"} autoComplete="off" value={keystorePassword} onChange={e => setKeystorePassword(e.target.value)} placeholder="رمز را فقط اینجا وارد کنید"/><button className={styles.clearButton} onClick={()=>setShowKeystorePassword(v=>!v)}>{showKeystorePassword?"پنهان":"نمایش رمز واردشده"}</button></div>
               <button className={styles.actionButton} onClick={verifyKeystore}>آزمایش رمز روی دستگاه</button>
               {keystoreStatus && <div className={styles.notice}><LockKeyhole size={16}/><span>{keystoreStatus}</span></div>}
-              {recoveredWallet && <div className={styles.recoveredBox}><b>اطلاعات بازیابی‌شده روی همین دستگاه</b><small>آدرس عمومی: {recoveredWallet.address}</small><div className={styles.secretActions}><button className={styles.actionButton} onClick={() => setShowPrivateKey(v => !v)}>{showPrivateKey ? "پنهان‌کردن کلید خصوصی" : "نمایش کلید خصوصی برای من"}</button><button className={styles.clearButton} onClick={() => {setRecoveredWallet(null);setShowPrivateKey(false);setKeystoreStatus("اطلاعات بازیابی‌شده از حافظه صفحه پاک شد.");}}>پاک‌کردن</button></div>{showPrivateKey && <><code className={styles.secretValue} dir="ltr">{recoveredWallet.privateKey}</code><small className={styles.secretWarning}>این کلید هرگز نباید با شخص دیگری به اشتراک گذاشته شود؛ هرکس آن را داشته باشد می‌تواند دارایی را کنترل کند.</small></>}<label className={styles.fieldLabel}>رمز تازه برای ساخت بکاپ رمزگذاری‌شده</label><div className={styles.secretActions}><input className={styles.localInput} type={showBackupPassword?"text":"password"} autoComplete="new-password" value={backupPassword} onChange={e=>setBackupPassword(e.target.value)} placeholder="حداقل ۱۲ نویسه"/><button className={styles.clearButton} onClick={()=>setShowBackupPassword(v=>!v)}>{showBackupPassword?"پنهان":"نمایش"}</button></div><button className={styles.actionButton} onClick={exportEncryptedBackup}>ساخت و ذخیره بکاپ رمزگذاری‌شده</button>{backupStatus&&<div className={styles.notice}><LockKeyhole size={16}/><span>{backupStatus}</span></div>}<small className={styles.secretWarning}>رمز اصلی فایل قبلی در برنامه نگهداری نمی‌شود و قابل نمایش نیست. اینجا فقط با رمز تازه‌ای که خودتان انتخاب می‌کنید، بکاپ جدید ساخته می‌شود.</small></div>}
+              {recoveredWallet && <div className={styles.recoveredBox}><b>اطلاعات بازیابی‌شده روی همین دستگاه</b><small>آدرس عمومی: {recoveredWallet.address}</small><div className={styles.secretActions}><button className={styles.actionButton} onClick={() => setShowPrivateKey(v => !v)}>{showPrivateKey ? "پنهان‌کردن کلید خصوصی" : "نمایش کلید خصوصی برای من"}</button><button className={styles.clearButton} onClick={() => {setRecoveredWallet(null);setOriginalBackupText("");setShowOriginalBackup(false);setShowPrivateKey(false);setKeystoreStatus("اطلاعات بازیابی‌شده از حافظه صفحه پاک شد.");}}>پاک‌کردن</button><button className={styles.clearButton} onClick={()=>setShowOriginalBackup(v=>!v)}>{showOriginalBackup?"پنهان‌کردن بکاپ":"نمایش بکاپ رمزگذاری‌شده"}</button></div>{showOriginalBackup && <code className={styles.secretValue} dir="ltr">{originalBackupText}</code>}{showPrivateKey && <><code className={styles.secretValue} dir="ltr">{recoveredWallet.privateKey}</code><small className={styles.secretWarning}>این کلید هرگز نباید با شخص دیگری به اشتراک گذاشته شود؛ هرکس آن را داشته باشد می‌تواند دارایی را کنترل کند.</small></>}<label className={styles.fieldLabel}>رمز تازه برای ساخت بکاپ رمزگذاری‌شده</label><div className={styles.secretActions}><input className={styles.localInput} type={showBackupPassword?"text":"password"} autoComplete="new-password" value={backupPassword} onChange={e=>setBackupPassword(e.target.value)} placeholder="حداقل ۱۲ نویسه"/><button className={styles.clearButton} onClick={()=>setShowBackupPassword(v=>!v)}>{showBackupPassword?"پنهان":"نمایش"}</button></div><button className={styles.actionButton} onClick={exportEncryptedBackup}>ساخت و ذخیره بکاپ رمزگذاری‌شده جدید</button>{backupStatus&&<div className={styles.notice}><LockKeyhole size={16}/><span>{backupStatus}</span></div>}<small className={styles.secretWarning}>رمز اصلی فایل قبلی در برنامه نگهداری نمی‌شود و قابل نمایش نیست. اینجا فقط با رمز تازه‌ای که خودتان انتخاب می‌کنید، بکاپ جدید ساخته می‌شود.</small></div>}
             </section>
             <section className={styles.panel}><div className={styles.panelHead}><div><h2>اعتبارسنجی عبارت BIP39</h2><p>فعلاً واژه‌نامه انگلیسی؛ فقط بررسی checksum، نه بازیابی کلید.</p></div><span className={styles.step}>BIP39</span></div>
               <label className={styles.fieldLabel}>عبارت بازیابی را فقط در این کادر محلی وارد کنید</label><textarea className={styles.localTextarea} value={mnemonicInput} onChange={e => setMnemonicInput(e.target.value)} placeholder="کلمات را با فاصله وارد کنید؛ پس از بررسی پاک می‌شوند." rows={4} autoComplete="off" spellCheck={false}/>
@@ -307,15 +335,16 @@ export default function HomePage() {
           {selectedWallet && <section className={styles.panel}>
             <div className={styles.panelHead}><div><h2>جزئیات کیف‌پول انتخاب‌شده</h2><p>{selectedWallet.networkName} · داده عمومی · {new Date(selectedWallet.checkedAt).toLocaleString("fa-IR")}</p></div><span className={styles.step}>WATCH ONLY</span></div>
             <div className={styles.assetBalance}><small>موجودی بومی شبکه</small><strong>{selectedWallet.balance} {selectedWallet.symbol}</strong><small dir="ltr">{selectedWallet.address}</small></div>
-            <div className={styles.notice}><ShieldCheck size={16}/><span>این نتیجه فقط موجودی دارایی بومی شبکه را نشان می‌دهد؛ فهرست کامل توکن‌ها، NFTها و ارزش دلاری هنوز در این نسخه فعال نیست.</span></div>
+            <div className={styles.tokenList}><div className={styles.tokenHeading}>دارایی‌های توکنی شناسایی‌شده</div>{selectedWallet.tokens.length ? selectedWallet.tokens.map(token=><div className={styles.tokenRow} key={token.contract}><span><b>{token.symbol}</b><small>{token.name}</small><small dir="ltr">{token.contract}</small></span><strong>{token.balance}</strong></div>) : <div className={styles.emptyToken}>توکن دارای موجودی از نمایه‌گر عمومی دریافت نشد.</div>}</div>
+            <div className={styles.notice}><ShieldCheck size={16}/><span>{selectedWallet.tokenScanStatus} · این فهرست موجودی عمومی است و مالکیت یا امکان خرج‌کردن را اثبات نمی‌کند.</span></div>
             <div className={styles.transferPanel}>
               <div className={styles.panelHead}><div><h3>انتقال دارایی</h3><p>ارسال فقط از طریق کیف‌پول خارجی متصل و پس از تأیید در همان کیف‌پول.</p></div></div>
-              <button className={styles.actionButton} onClick={connectExternalWallet}>اتصال کیف‌پول برای تأیید انتقال</button>
+              <button className={styles.actionButton} onClick={connectExternalWallet}>بازکردن و اتصال کیف‌پول انتخاب‌شده</button>
               {connectedAddress && <div className={styles.notice}><ShieldCheck size={16}/><span>حساب متصل: {connectedAddress}</span></div>}
               <label className={styles.fieldLabel}>آدرس مقصد</label><input className={styles.localInput} value={txRecipient} onChange={e=>{setTxRecipient(e.target.value);setTxPreview(null);}} placeholder="آدرس عمومی مقصد"/>
-              <label className={styles.fieldLabel}>مقدار {selectedWallet.symbol}</label><input className={styles.localInput} inputMode="decimal" value={txAmount} onChange={e=>{setTxAmount(e.target.value);setTxPreview(null);}} placeholder="مثلاً 0.01"/>
+              <label className={styles.fieldLabel}>دارایی برای انتقال</label><select className={styles.localInput} value={txAsset} onChange={e=>{setTxAsset(e.target.value);setTxPreview(null);}}><option value="native">{selectedWallet.symbol} · دارایی بومی</option>{selectedWallet.tokens.map(token=><option key={token.contract} value={token.contract}>{token.symbol} · {token.name}</option>)}</select><label className={styles.fieldLabel}>مقدار انتقال</label><input className={styles.localInput} inputMode="decimal" value={txAmount} onChange={e=>{setTxAmount(e.target.value);setTxPreview(null);}} placeholder="مثلاً 0.01"/>
               <button className={styles.actionButton} onClick={previewTransfer} disabled={txBusy}>محاسبه کارمزد و پیش‌نمایش</button>
-              {txPreview && <div className={styles.transferReview}><b>بازبینی پیش از ارسال</b><span>شبکه: {selectedWallet.networkName}</span><span>مقصد: {txRecipient}</span><span>مقدار: {txAmount} {selectedWallet.symbol}</span><span>کارمزد تقریبی: {txPreview.fee} {selectedWallet.symbol}</span><button className={styles.actionButton} onClick={confirmTransfer} disabled={txBusy}>{txBusy?"در حال ارسال…":"تأیید نهایی و درخواست ارسال در کیف‌پول"}</button></div>}
+              {txPreview && <div className={styles.transferReview}><b>بازبینی پیش از ارسال</b><span>شبکه: {selectedWallet.networkName}</span><span>مقصد: {txRecipient}</span><span>دارایی: {txPreview.asset === "native" ? selectedWallet.symbol : selectedWallet.tokens.find(token=>token.contract===txPreview.asset)?.symbol ?? "Token"}</span><span>مقدار: {txAmount}</span><span>کارمزد تقریبی: {txPreview.fee} {selectedWallet.symbol}</span><button className={styles.actionButton} onClick={confirmTransfer} disabled={txBusy}>{txBusy?"در حال ارسال…":"تأیید نهایی و درخواست ارسال در کیف‌پول"}</button></div>}
               {txStatus && <div className={styles.notice}><AlertTriangle size={16}/><span>{txStatus}</span></div>}
               <div className={styles.notice}><LockKeyhole size={16}/><span>برنامه کلید خصوصی کیف‌پول متصل را دریافت نمی‌کند. امضا و تأیید نهایی در رابط کیف‌پول شما انجام می‌شود. در این نسخه فقط انتقال دارایی بومی شبکه‌های EVM فعال است؛ Bitcoin و Solana فعلاً فقط موجودی‌خوانی دارند.</span></div>
             </div>
