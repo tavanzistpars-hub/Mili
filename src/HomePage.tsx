@@ -177,7 +177,7 @@ export default function HomePage() {
 
   async function verifyKeystore() {
     if (!keystoreFile || !keystorePassword) { setKeystoreStatus("فایل Keystore و رمز آن را وارد کنید."); return; }
-    setRecoveredWallet(null); setShowPrivateKey(false);
+    setRecoveredWallet(null); setOriginalBackupText(""); setShowOriginalBackup(false); setShowPrivateKey(false);
     setKeystoreStatus("در حال بررسی رمز به‌صورت محلی…");
     try {
       const json = await keystoreFile.text();
@@ -214,8 +214,14 @@ export default function HomePage() {
     if (!candidate) { setMnemonicStatus("عبارت بازیابی را در همین دستگاه وارد کنید."); return; }
     try {
       const valid = validateMnemonic(candidate, wordlist);
-      if (valid) { const wallet = Wallet.fromPhrase(candidate); setMnemonicStatus(`عبارت معتبر است. آدرس اتریوم مشتق‌شده: ${wallet.address}. این بررسی مالکیت یا موجودی را اثبات نمی‌کند.`); }
-      else setMnemonicStatus("عبارت با checksum استاندارد انگلیسی BIP39 معتبر نیست.");
+      if (valid) {
+        const wallet = Wallet.fromPhrase(candidate);
+        setRecoveredWallet({address:wallet.address,privateKey:wallet.privateKey});
+        setOriginalBackupText(""); setShowOriginalBackup(false); setShowPrivateKey(false);
+        setAddress(wallet.address); setSelectedNetwork("ethereum");
+        void inspectPublicAddress(wallet.address,"ethereum").then(snapshot=>{setSelectedWallet(snapshot);setWallets(prev=>[snapshot,...prev.filter(w=>!(w.address.toLowerCase()===snapshot.address.toLowerCase()&&w.network===snapshot.network))]);}).catch(()=>{});
+        setMnemonicStatus(`عبارت معتبر است و کیف‌پول اتریوم در همین دستگاه باز شد: ${wallet.address}. کلید خصوصی پنهان می‌ماند تا خودتان درخواست نمایش دهید.`);
+      } else setMnemonicStatus("عبارت با checksum استاندارد انگلیسی BIP39 معتبر نیست.");
     } catch { setMnemonicStatus("عبارت قابل بررسی نیست؛ تعداد کلمات یا واژه‌ها را کنترل کنید."); }
     setMnemonicInput("");
   }
@@ -346,7 +352,7 @@ export default function HomePage() {
               <button className={styles.actionButton} onClick={previewTransfer} disabled={txBusy}>محاسبه کارمزد و پیش‌نمایش</button>
               {txPreview && <div className={styles.transferReview}><b>بازبینی پیش از ارسال</b><span>شبکه: {selectedWallet.networkName}</span><span>مقصد: {txRecipient}</span><span>دارایی: {txPreview.asset === "native" ? selectedWallet.symbol : selectedWallet.tokens.find(token=>token.contract===txPreview.asset)?.symbol ?? "Token"}</span><span>مقدار: {txAmount}</span><span>کارمزد تقریبی: {txPreview.fee} {selectedWallet.symbol}</span><button className={styles.actionButton} onClick={confirmTransfer} disabled={txBusy}>{txBusy?"در حال ارسال…":"تأیید نهایی و درخواست ارسال در کیف‌پول"}</button></div>}
               {txStatus && <div className={styles.notice}><AlertTriangle size={16}/><span>{txStatus}</span></div>}
-              <div className={styles.notice}><LockKeyhole size={16}/><span>برنامه کلید خصوصی کیف‌پول متصل را دریافت نمی‌کند. امضا و تأیید نهایی در رابط کیف‌پول شما انجام می‌شود. در این نسخه فقط انتقال دارایی بومی شبکه‌های EVM فعال است؛ Bitcoin و Solana فعلاً فقط موجودی‌خوانی دارند.</span></div>
+              <div className={styles.notice}><LockKeyhole size={16}/><span>برنامه کلید خصوصی کیف‌پول متصل را دریافت نمی‌کند. انتقال دارایی بومی و توکن‌های ERC-20 در شبکه‌های EVM پشتیبانی‌شده پس از پیش‌نمایش و تأیید داخل کیف‌پول انجام می‌شود؛ Bitcoin و Solana فعلاً فقط موجودی‌خوانی دارند.</span></div>
             </div>
           </section>}
         </>}
