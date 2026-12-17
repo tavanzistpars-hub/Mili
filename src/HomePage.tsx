@@ -6,6 +6,7 @@ import { inspectPublicAddress, NETWORKS, type NetworkKey, type AssetSnapshot } f
 import { validateMnemonic } from "@scure/bip39";
 import { wordlist } from "@scure/bip39/wordlists/english.js";
 import { generateRecoveryCandidates, inspectKeystoreMetadata } from "./recoveryIntelligence";
+import { recoverSingleMissingBip39Word } from "./missingMnemonicRecovery";
 
 type ScanFile = { name: string; size: number; kind: string; confidence: string; modified: string };
 
@@ -63,6 +64,9 @@ export default function HomePage() {
   const [backupStatus, setBackupStatus] = useState("");
   const [mnemonicInput, setMnemonicInput] = useState("");
   const [mnemonicStatus, setMnemonicStatus] = useState("");
+  const [missingWordInput, setMissingWordInput] = useState("");
+  const [missingWordCandidates, setMissingWordCandidates] = useState<string[]>([]);
+  const [missingWordStatus, setMissingWordStatus] = useState("");
   const [recoveryHints, setRecoveryHints] = useState("");
   const [recoveryCandidates, setRecoveryCandidates] = useState<string[]>([]);
   const [recoveryStatus, setRecoveryStatus] = useState("");
@@ -210,6 +214,12 @@ export default function HomePage() {
     } catch { setBackupStatus("ساخت بکاپ رمزگذاری‌شده ناموفق بود."); }
   }
 
+  function findMissingMnemonicWord() {
+    const candidates = recoverSingleMissingBip39Word(missingWordInput);
+    setMissingWordCandidates(candidates);
+    setMissingWordStatus(candidates.length ? String(candidates.length) + " عبارت checksum معتبر پیدا شد؛ آن‌ها را با آدرس عمومی شناخته‌شده خودتان تطبیق دهید." : "یک جای خالی با ? یا * وارد کنید؛ تعداد کلمات باید ۱۲، ۱۵، ۱۸، ۲۱ یا ۲۴ و واژه‌نامه انگلیسی باشد.");
+  }
+
   function verifyMnemonic() {
     const candidate = mnemonicInput.trim().toLowerCase().replace(/\s+/g, " ");
     if (!candidate) { setMnemonicStatus("عبارت بازیابی را در همین دستگاه وارد کنید."); return; }
@@ -316,6 +326,15 @@ export default function HomePage() {
               <label className={styles.fieldLabel}>عبارت بازیابی را فقط در این کادر محلی وارد کنید</label><textarea className={styles.localTextarea} value={mnemonicInput} onChange={e => setMnemonicInput(e.target.value)} placeholder="کلمات را با فاصله وارد کنید؛ پس از بررسی پاک می‌شوند." rows={4} autoComplete="off" spellCheck={false}/>
               <button className={styles.actionButton} onClick={verifyMnemonic}>اعتبارسنجی محلی</button>
               {mnemonicStatus && <div className={styles.notice}><LockKeyhole size={16}/><span>{mnemonicStatus}</span></div>}
+            </section>
+            <section className={styles.panel}>
+              <div className={styles.panelHead}><div><h2>بازیابی یک واژه گمشده BIP39</h2><p>بازسازی محلی یک واژه با بررسی checksum استاندارد انگلیسی.</p></div><span className={styles.step}>MNEMONIC REPAIR</span></div>
+              <label className={styles.fieldLabel}>عبارت بازیابی خودتان را با ? به‌جای واژه گمشده وارد کنید</label>
+              <textarea className={styles.localTextarea} value={missingWordInput} onChange={e=>setMissingWordInput(e.target.value)} placeholder="word1 word2 ? word4 …" rows={3} autoComplete="off" spellCheck={false}/>
+              <button className={styles.actionButton} onClick={findMissingMnemonicWord}>بازسازی گزینه‌های دارای checksum معتبر</button>
+              {missingWordStatus && <div className={styles.notice}><LockKeyhole size={16}/><span>{missingWordStatus}</span></div>}
+              {missingWordCandidates.length>0 && <div className={styles.tokenList}><div className={styles.tokenHeading}>گزینه‌های پیدا‌شده — فقط روی دستگاه</div>{missingWordCandidates.map((phrase,index)=><div className={styles.tokenRow} key={index}><span><small>{index+1}. {phrase}</small></span><button className={styles.clearButton} onClick={()=>{setMnemonicInput(phrase);setMnemonicStatus("عبارت به بخش اعتبارسنجی منتقل شد؛ برای بررسی آدرس، اعتبارسنجی محلی را اجرا کنید.");}}>انتخاب</button></div>)}</div>}
+              <small className={styles.secretWarning}>checksum معتبر به‌تنهایی درستی عبارت را ثابت نمی‌کند. گزینه‌ها را با آدرس عمومی شناخته‌شده خودتان تطبیق دهید و هرگز عبارت را به سایت یا چت ارسال نکنید.</small>
             </section>
           </div>
           <section className={styles.panel}>
