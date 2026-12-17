@@ -9,14 +9,25 @@ type ScanFile = { name: string; size: number; kind: string; confidence: string; 
 
 const networks = ["Bitcoin", "Ethereum", "BNB Chain", "Polygon", "Arbitrum", "Optimism", "Base", "Avalanche", "Solana", "XRP Ledger", "Cardano", "Tron", "Litecoin", "Dogecoin", "Bitcoin Cash", "Cosmos", "Stellar", "NEAR", "Sui", "Aptos", "zkSync Era", "Linea", "TON", "Polkadot"];
 
-function classifyFile(name: string, header: string) {
+function classifyFile(name: string, bytes: Uint8Array) {
   const n = name.toLowerCase();
-  if (n.endsWith(".json") && (header.includes('"crypto"') || header.includes('"Crypto"') || header.includes('"version"'))) return ["احتمالاً Ethereum Keystore", "زیاد"];
-  if (n.endsWith(".dat") || header.startsWith("SQLite format 3")) return ["داده کیف‌پول / پایگاه داده", "متوسط"];
-  if (n.endsWith(".wallet") || n.includes("electrum")) return ["فایل مرتبط با کیف‌پول", "متوسط"];
-  if (n.endsWith(".bak") || n.endsWith(".backup") || n.endsWith(".7z") || n.endsWith(".zip")) return ["بکاپ / آرشیو", "متوسط"];
-  if (n.endsWith(".txt") || n.endsWith(".csv")) return ["فایل متنی؛ نیازمند بررسی دستی", "کم"];
-  return ["نوع ناشناخته؛ بررسی سرآیند", "کم"];
+  const header = new TextDecoder().decode(bytes);
+  const starts = (...values: number[]) => values.every((v, i) => bytes[i] === v);
+  if (starts(0x53, 0x51, 0x4c, 0x69, 0x74, 0x65, 0x20, 0x66, 0x6f, 0x72, 0x6d, 0x61, 0x74, 0x20, 0x33)) return ["پایگاه داده SQLite؛ نیازمند تحلیل قالب", "زیاد"];
+  if (starts(0x50, 0x4b, 0x03, 0x04) || starts(0x50, 0x4b, 0x05, 0x06)) return ["آرشیو ZIP؛ محتوا هنوز استخراج نشده", "زیاد"];
+  if (starts(0x37, 0x7a, 0xbc, 0xaf, 0x27, 0x1c)) return ["آرشیو 7z؛ محتوا هنوز استخراج نشده", "زیاد"];
+  if (starts(0x1f, 0x8b)) return ["آرشیو GZIP؛ محتوا هنوز استخراج نشده", "زیاد"];
+  if (bytes.length >= 16) {
+    const le = (bytes[12] | bytes[13] << 8 | bytes[14] << 16 | bytes[15] << 24) >>> 0;
+    const be = (bytes[12] << 24 | bytes[13] << 16 | bytes[14] << 8 | bytes[15]) >>> 0;
+    if (le === 0x00053162 || be === 0x00053162) return ["پایگاه داده Berkeley DB؛ احتمالاً wallet.dat", "زیاد"];
+  }
+  if (n.endsWith(".json") && (header.includes('"crypto"') || header.includes('"Crypto"') || header.includes('"version"'))) return ["احتمالاً Ethereum Keystore JSON", "زیاد"];
+  if (n.endsWith(".dat") || n.endsWith("wallet.dat")) return ["فایل داده؛ احتمال پایگاه داده کیف‌پول", "متوسط"];
+  if (n.endsWith(".wallet") || n.includes("electrum")) return ["فایل مرتبط با کیف‌پول؛ قالب نیازمند بررسی", "متوسط"];
+  if (n.endsWith(".bak") || n.endsWith(".backup")) return ["فایل پشتیبان؛ قالب نیازمند بررسی", "متوسط"];
+  if (n.endsWith(".txt") || n.endsWith(".csv")) return ["فایل متنی؛ بررسی فقط با انتخاب مالک", "کم"];
+  return ["نوع ناشناخته؛ فقط سرآیند بررسی شد", "کم"];
 }
 
 export default function HomePage() {
@@ -32,7 +43,7 @@ export default function HomePage() {
   const [showPrivateKey, setShowPrivateKey] = useState(false);
   const [mnemonicInput, setMnemonicInput] = useState("");
   const [mnemonicStatus, setMnemonicStatus] = useState("");
-  const fileInput = useRef<HTMLInputElement>(null);
+  const fileInput = useRef<HTMLInputElement>(null);\n  const folderInput = useRef<HTMLInputElement>(null);
 
   const totalSize = useMemo(() => files.reduce((s, f) => s + f.size, 0), [files]);
 
@@ -49,7 +60,7 @@ export default function HomePage() {
     }
     setFiles(prev => [...found, ...prev].slice(0, 100));
     setScanning(false);
-    setNotice(`${found.length} فایل در همین دستگاه بررسی شد. این مرحله فقط شناسایی اولیه است و رمزگشایی انجام نمی‌دهد.`);
+    setNotice(`${found.length} فایل انتخاب‌شده در همین دستگاه بررسی شد. فقط نام، اندازه و حداکثر ۴ کیلوبایت ابتدایی هر فایل خوانده شد؛ هیچ فایل آرشیوی استخراج و هیچ رمز عبوری حدس زده نشد.`);
   }
 
   async function verifyKeystore() {
@@ -101,12 +112,12 @@ export default function HomePage() {
         <div className={styles.welcome}><div><div className={styles.eyebrow}><span/> ابزار تحلیل و بازیابی امن</div><h1>{active === "scan" ? "بازیابی را از اینجا آغاز کنید" : nav.find(n => n.id === active)?.label}</h1><p>فایل‌های پشتیبان خود را بررسی کنید و مسیرهای امن بازیابی را بشناسید.</p></div><div className={styles.statusPill}><span/> سامانه آماده است</div></div>
 
         {active === "scan" && <>
-          <div className={styles.stats}><div className={styles.stat}><div className={styles.statIcon}><FileSearch size={18}/></div><div><small>فایل‌های بررسی‌شده</small><strong>{files.length.toLocaleString("fa-IR")}</strong></div><span className={styles.statFoot}>در این نشست</span></div><div className={styles.stat}><div className={styles.statIcon}><Gauge size={18}/></div><div><small>حجم انتخاب‌شده</small><strong>{(totalSize / 1024 / 1024).toFixed(2)} <em>MB</em></strong></div><span className={styles.statFoot}>حداکثر ۱۰۰ فایل</span></div><div className={styles.stat}><div className={styles.statIcon}><ShieldCheck size={18}/></div><div><small>وضعیت حریم خصوصی</small><strong className={styles.safe}>محلی</strong></div><span className={styles.statFoot}>بدون ارسال فایل</span></div></div>
+          <div className={styles.stats}><div className={styles.stat}><div className={styles.statIcon}><FileSearch size={18}/></div><div><small>فایل‌های بررسی‌شده</small><strong>{files.length.toLocaleString("fa-IR")}</strong></div><span className={styles.statFoot}>در این نشست</span></div><div className={styles.stat}><div className={styles.statIcon}><Gauge size={18}/></div><div><small>حجم انتخاب‌شده</small><strong>{(totalSize / 1024 / 1024).toFixed(2)} <em>MB</em></strong></div><span className={styles.statFoot}>حداکثر ۵۰۰ فایل</span></div><div className={styles.stat}><div className={styles.statIcon}><ShieldCheck size={18}/></div><div><small>وضعیت حریم خصوصی</small><strong className={styles.safe}>محلی</strong></div><span className={styles.statFoot}>بدون ارسال فایل</span></div></div>
           <div className={styles.scanGrid}>
-            <section className={styles.panel}><div className={styles.panelHead}><div><h2>اسکن بکاپ کیف‌پول</h2><p>فقط فایل‌ها و پوشه‌هایی که خودتان انتخاب می‌کنید.</p></div><span className={styles.step}>مرحله 01</span></div>
-              <button className={styles.dropzone} onClick={() => fileInput.current?.click()} disabled={scanning}><div className={styles.uploadIcon}><FolderSearch size={25}/></div><b>{scanning ? "در حال بررسی فایل‌ها…" : "فایل‌ها یا بکاپ خود را انتخاب کنید"}</b><span>انتخاب دستی از حافظه دستگاه · ZIP، JSON، DAT، WALLET و موارد دیگر</span><span className={styles.chooseBtn}><Plus size={16}/> انتخاب فایل‌ها</span><input ref={fileInput} type="file" multiple className={styles.hiddenInput} onChange={e => inspectFiles(e.target.files)} /></button>
+            <section className={styles.panel}><div className={styles.panelHead}><div><h2>اسکن بکاپ کیف‌پول</h2><p>فقط فایل‌ها و پوشه‌هایی که خودتان صریحاً انتخاب می‌کنید؛ دسترسی مخفی به کل حافظه وجود ندارد.</p></div><span className={styles.step}>مرحله 01</span></div>
+              <button className={styles.dropzone} onClick={() => fileInput.current?.click()} disabled={scanning}><div className={styles.uploadIcon}><FolderSearch size={25}/></div><b>{scanning ? "در حال بررسی فایل‌ها…" : "فایل‌ها یا بکاپ خود را انتخاب کنید"}</b><span>انتخاب دستی از حافظه دستگاه · ZIP، JSON، DAT، WALLET و موارد دیگر</span><span className={styles.chooseBtn}><Plus size={16}/> انتخاب فایل‌ها</span><input ref={fileInput} type="file" multiple className={styles.hiddenInput} onChange={e => inspectFiles(e.target.files)} /></button>\n              <button className={styles.folderButton} onClick={() => folderInput.current?.click()} disabled={scanning}><FolderSearch size={15}/> انتخاب پوشه پشتیبان</button><input ref={el => { if (el) el.setAttribute("webkitdirectory", ""); folderInput.current = el; }} type="file" multiple className={styles.hiddenInput} onChange={e => inspectFiles(e.target.files)} />
               <div className={styles.notice}><LockKeyhole size={16}/><span>{notice}</span></div>
-              <div className={styles.panelFoot}><span><CheckCircle2 size={15}/> بدون بارگذاری خودکار</span><span>حداکثر ۱۰۰ فایل در هر انتخاب</span></div>
+              <div className={styles.panelFoot}><span><CheckCircle2 size={15}/> بدون بارگذاری خودکار</span><span>حداکثر ۵۰۰ فایل در هر انتخاب</span></div>
             </section>
             <section className={styles.panel}><div className={styles.panelHead}><div><h2>مسیرهای بازیابی</h2><p>بر اساس نوع فایل، مسیر مناسب را انتخاب کنید.</p></div><span className={styles.step}>راهنما</span></div>
               <div className={styles.route}><div className={styles.routeIcon}><KeyRound size={19}/></div><div><b>Keystore اتریوم</b><small>بررسی فایل JSON و رمز مالک</small></div><span className={styles.routeStatus}>پشتیبانی محدود</span></div>
@@ -138,7 +149,7 @@ export default function HomePage() {
 
         {active === "guide" && <section className={styles.panel}><div className={styles.panelHead}><div><h2>چک‌لیست بازیابی امن</h2><p>مراحل پیشنهادی برای بازیابی کیف‌پول متعلق به خودتان</p></div></div>{["نسخه‌های پشتیبان قدیمی را در حافظه‌ها و دستگاه‌های خود پیدا کنید.","نام فایل، تاریخ ایجاد و نرم‌افزار سازنده بکاپ را مشخص کنید.","رمزهای احتمالی را فقط به‌صورت محلی و در نرم‌افزار معتبر کیف‌پول آزمایش کنید.","از فایل اصلی یک کپی فقط‌خواندنی تهیه کنید و روی نسخه کپی کار کنید.","پس از بازیابی، دارایی را به کیف‌پول امن جدید منتقل کنید؛ ابتدا مالکیت و مقصد را بررسی کنید."].map((s,i)=><div className={styles.checkRow} key={s}><span>{String(i+1).padStart(2,"0")}</span><p>{s}</p><CheckCircle2 size={17}/></div>)}</section>}
 
-        {active === "security" && <section className={styles.panel}><div className={styles.panelHead}><div><h2>مرکز امنیت و محدودیت‌ها</h2><p>کنترل اطلاعات حساس و شفافیت قابلیت‌ها</p></div></div><div className={styles.securityGrid}><div className={styles.securityItem}><ShieldCheck/><b>عدم ارسال اسرار</b><p>عبارت بازیابی، رمز و کلید خصوصی نباید در چت یا سرور وارد شوند.</p></div><div className={styles.securityItem}><LockKeyhole/><b>انتخاب آگاهانه فایل</b><p>اسکن فقط روی فایل‌هایی انجام می‌شود که خودتان انتخاب کرده‌اید.</p></div><div className={styles.securityItem}><AlertTriangle/><b>بدون تضمین شکستن رمز</b><p>هیچ ابزاری قادر به بازکردن تضمینی تمام کیف‌پول‌ها نیست.</p></div><div className={styles.securityItem}><X/><b>تراکنش غیرفعال</b><p>امضای تراکنش، ارسال، دریافت و انتقال دارایی در این نسخه وجود ندارد.</p></div></div><div className={styles.notice}><Shield size={16}/><span>این نسخه نمونه عملیاتی اولیه رابط و شناسایی فایل است؛ رمزگشایی محلی Keystore، اعتبارسنجی کامل BIP39 و اتصال زنده شبکه‌ها هنوز پیاده‌سازی و آزمون نشده‌اند.</span></div></section>}
+        {active === "security" && <section className={styles.panel}><div className={styles.panelHead}><div><h2>مرکز امنیت و محدودیت‌ها</h2><p>کنترل اطلاعات حساس و شفافیت قابلیت‌ها</p></div></div><div className={styles.securityGrid}><div className={styles.securityItem}><ShieldCheck/><b>عدم ارسال اسرار</b><p>عبارت بازیابی، رمز و کلید خصوصی نباید در چت یا سرور وارد شوند.</p></div><div className={styles.securityItem}><LockKeyhole/><b>انتخاب آگاهانه فایل</b><p>اسکن فقط روی فایل‌ها یا پوشه‌هایی انجام می‌شود که خودتان انتخاب کرده‌اید؛ سیستم‌عامل دسترسی مخفی و سراسری نمی‌دهد.</p></div><div className={styles.securityItem}><AlertTriangle/><b>بدون تضمین شکستن رمز</b><p>هیچ ابزاری قادر به بازکردن تضمینی تمام کیف‌پول‌ها نیست.</p></div><div className={styles.securityItem}><X/><b>تراکنش غیرفعال</b><p>امضای تراکنش، ارسال، دریافت و انتقال دارایی در این نسخه وجود ندارد.</p></div></div><div className={styles.notice}><Shield size={16}/><span>این نسخه شناسایی سرآیند فایل، رمزگشایی محلی Ethereum Keystore و اعتبارسنجی BIP39 را در مرورگر پیاده می‌کند. استخراج امن آرشیوها، رمزگشایی wallet.dat، بازیابی خودکار رمز و اتصال زنده شبکه‌ها هنوز پیاده‌سازی و آزمون نشده‌اند.</span></div></section>}
       </div>
       <footer className={styles.footer}><span>CRYPTO RECOVERY AI</span><span>ابزار کمکی بازیابی · مسئولیت کنترل کلیدها با مالک کیف‌پول است</span></footer>
     </section>
