@@ -4,6 +4,7 @@ import styles from "./_index.module.css";
 import { Wallet } from "ethers";
 import { validateMnemonic } from "@scure/bip39";
 import { wordlist } from "@scure/bip39/wordlists/english.js";
+import { generateRecoveryCandidates } from "./recoveryIntelligence";
 
 type ScanFile = { name: string; size: number; kind: string; confidence: string; modified: string };
 
@@ -43,7 +44,12 @@ export default function HomePage() {
   const [showPrivateKey, setShowPrivateKey] = useState(false);
   const [mnemonicInput, setMnemonicInput] = useState("");
   const [mnemonicStatus, setMnemonicStatus] = useState("");
-  const fileInput = useRef<HTMLInputElement>(null);\n  const folderInput = useRef<HTMLInputElement>(null);
+  const [recoveryHints, setRecoveryHints] = useState("");
+  const [recoveryCandidates, setRecoveryCandidates] = useState<string[]>([]);
+  const [recoveryStatus, setRecoveryStatus] = useState("");
+  const [recoveryBusy, setRecoveryBusy] = useState(false);
+  const fileInput = useRef<HTMLInputElement>(null);
+  const folderInput = useRef<HTMLInputElement>(null);
 
   const totalSize = useMemo(() => files.reduce((s, f) => s + f.size, 0), [files]);
 
@@ -88,6 +94,39 @@ export default function HomePage() {
       else setMnemonicStatus("عبارت با checksum استاندارد انگلیسی BIP39 معتبر نیست.");
     } catch { setMnemonicStatus("عبارت قابل بررسی نیست؛ تعداد کلمات یا واژه‌ها را کنترل کنید."); }
     setMnemonicInput("");
+  }
+
+  function buildRecoveryCandidates() {
+    const generated = generateRecoveryCandidates(recoveryHints, 20);
+    setRecoveryCandidates(generated);
+    setRecoveryStatus(generated.length
+      ? `${generated.length} رمز احتمالی از سرنخ‌های واردشده ساخته شد؛ همه پردازش‌ها محلی هستند.`
+      : "برای ساخت گزینه‌ها، چند سرنخ غیرحساس مثل واژه‌های احتمالی، الگوی نوشتار یا سال مرتبط وارد کنید.");
+  }
+
+  async function tryRecoveryCandidates() {
+    if (!keystoreFile) { setRecoveryStatus("ابتدا فایل Keystore متعلق به خودتان را انتخاب کنید."); return; }
+    const candidates = recoveryCandidates.length ? recoveryCandidates : generateRecoveryCandidates(recoveryHints, 20);
+    if (!candidates.length) { setRecoveryStatus("ابتدا سرنخ‌ها را وارد و گزینه‌های احتمالی را بسازید."); return; }
+    setRecoveryBusy(true);
+    setRecoveredWallet(null);
+    setShowPrivateKey(false);
+    setRecoveryStatus(`آزمایش محلی ${candidates.length} گزینه محدود روی فایل انتخاب‌شده آغاز شد…`);
+    try {
+      const json = await keystoreFile.text();
+      for (let i = 0; i < candidates.length; i++) {
+        try {
+          const wallet = await Wallet.fromEncryptedJson(json, candidates[i]);
+          setRecoveredWallet({ address: wallet.address, privateKey: wallet.privateKey });
+          setRecoveryStatus(`رمز در گزینه ${i + 1} از ${candidates.length} پیدا شد. رمز از حافظه موقت برنامه پاک شد؛ کلید فقط با درخواست شما نمایش داده می‌شود.`);
+          return;
+        } catch { /* Wrong candidate or unsupported keystore: continue locally. */ }
+      }
+      setRecoveryStatus(`هیچ‌یک از ${candidates.length} گزینه محدود جواب نداد. سرنخ‌های دقیق‌تر یا بکاپ دیگری لازم است.`);
+    } finally {
+      setRecoveryBusy(false);
+      setRecoveryCandidates([]);
+    }
   }
 
   const nav = [
@@ -140,6 +179,17 @@ export default function HomePage() {
               {mnemonicStatus && <div className={styles.notice}><LockKeyhole size={16}/><span>{mnemonicStatus}</span></div>}
             </section>
           </div>
+          <section className={styles.panel}>
+            <div className={styles.panelHead}><div><h2>موتور هوشمند سرنخ‌یابی رمز</h2><p>ساخت و آزمون حداکثر ۲۰ گزینه هدفمند، فقط روی Keystore انتخاب‌شده و در همین دستگاه.</p></div><span className={styles.step}>LOCAL RECOVERY</span></div>
+            <label className={styles.fieldLabel}>سرنخ‌های غیرحساس که خودتان به خاطر دارید</label>
+            <textarea className={styles.localTextarea} value={recoveryHints} onChange={e => setRecoveryHints(e.target.value)} placeholder="مثلاً چند واژه مرتبط، نام مستعار قدیمی، سال تقریبی یا الگوی جداکننده؛ اطلاعات محرمانه را اینجا ننویسید." rows={3}/>
+            <div className={styles.secretActions}>
+              <button className={styles.actionButton} onClick={buildRecoveryCandidates} disabled={recoveryBusy}>تحلیل سرنخ‌ها و ساخت گزینه‌ها</button>
+              <button className={styles.actionButton} onClick={tryRecoveryCandidates} disabled={recoveryBusy || !keystoreFile}>{recoveryBusy ? "در حال آزمایش محلی…" : "آزمایش گزینه‌ها روی Keystore"}</button>
+            </div>
+            {recoveryStatus && <div className={styles.notice}><LockKeyhole size={16}/><span>{recoveryStatus}</span></div>}
+            <div className={styles.notice}><ShieldCheck size={16}/><span>این موتور فقط از سرنخ‌هایی که خودتان وارد می‌کنید، گونه‌های ساده نوشتاری و پسوندهای محدود می‌سازد. هیچ حمله نامحدود، واژه‌نامه مخفی یا ارسال اطلاعاتی وجود ندارد؛ رمزهای آزمایش‌شده در رابط نمایش داده نمی‌شوند.</span></div>
+          </section>
           <section className={styles.panel + " " + styles.results}><div className={styles.panelHead}><div><h2>نتایج اسکن</h2><p>نتایج شناسایی اولیه فایل‌های انتخاب‌شده</p></div><span className={styles.count}>{files.length.toLocaleString("fa-IR")} مورد</span></div>
             {files.length === 0 ? <div className={styles.empty}><div><ScanLine size={25}/></div><b>هنوز فایلی بررسی نشده است</b><span>برای شروع، فایل بکاپ را از حافظه خود انتخاب کنید.</span></div> : <div className={styles.fileList}>{files.map((f, i) => <div className={styles.fileRow} key={`${f.name}-${i}`}><div className={styles.fileIcon}><FileArchive size={18}/></div><div className={styles.fileInfo}><b>{f.name}</b><small>{f.kind} · {f.modified}</small></div><span className={styles.confidence}>{f.confidence}</span><small>{(f.size / 1024).toFixed(1)} KB</small></div>)}</div>}
           </section>
