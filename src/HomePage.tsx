@@ -7,6 +7,7 @@ import { validateMnemonic } from "@scure/bip39";
 import { wordlist } from "@scure/bip39/wordlists/english.js";
 import { generateRecoveryCandidates, inspectKeystoreMetadata } from "./recoveryIntelligence";
 import { recoverSingleMissingBip39Word } from "./missingMnemonicRecovery";
+import { discoverRecentEvmWallets } from "./publicWalletDiscovery";
 
 type ScanFile = { name: string; size: number; kind: string; confidence: string; modified: string };
 
@@ -50,6 +51,10 @@ export default function HomePage() {
   const [selectedWallet, setSelectedWallet] = useState<AssetSnapshot | null>(null);
   const [selectedNetwork, setSelectedNetwork] = useState<NetworkKey>("ethereum");
   const [walletBusy, setWalletBusy] = useState(false);
+  const [discoveryBusy, setDiscoveryBusy] = useState(false);
+  const [discoveryMessage, setDiscoveryMessage] = useState("");
+  const [discoveryScanned, setDiscoveryScanned] = useState(0);
+  const [discoveryErrors, setDiscoveryErrors] = useState<string[]>([]);
   const [walletMessage, setWalletMessage] = useState("");
   const [connectedAddress, setConnectedAddress] = useState("");
   const [txRecipient, setTxRecipient] = useState("");
@@ -104,6 +109,26 @@ export default function HomePage() {
       setTxPreview(null); setTxStatus(""); setTxAsset("native");
     } catch (error) { setWalletMessage(error instanceof Error ? error.message : "بررسی آدرس ناموفق بود."); }
     finally { setWalletBusy(false); }
+  }
+
+  async function runPublicDiscovery() {
+    setDiscoveryBusy(true);
+    setDiscoveryErrors([]);
+    setDiscoveryScanned(0);
+    setDiscoveryMessage("شروع اسکن نمونه‌ای از بلوک‌های عمومی شبکه‌ها…");
+    try {
+      const result = await discoverRecentEvmWallets(2, 25, setDiscoveryMessage);
+      setDiscoveryScanned(result.scanned);
+      setDiscoveryErrors(result.errors);
+      setWallets(prev => {
+        const merged = new Map(prev.map(w => [w.network + ":" + w.address.toLowerCase(), w]));
+        for (const item of result.wallets) merged.set(item.network + ":" + item.address.toLowerCase(), item);
+        return [...merged.values()].slice(0, 300);
+      });
+      setDiscoveryMessage(`اسکن تمام شد: ${result.scanned} آدرس از ${result.networks} شبکه بررسی شد؛ ${result.wallets.length} آدرس دارای موجودی بومی در فهرست قرار گرفت.`);
+    } catch (error) {
+      setDiscoveryMessage(error instanceof Error ? error.message : "اسکن عمومی ناموفق بود.");
+    } finally { setDiscoveryBusy(false); }
   }
 
   async function connectExternalWallet() {
@@ -355,6 +380,13 @@ export default function HomePage() {
         </>}
 
         {active === "address" && <>
+          <section className={styles.panel}>
+            <div className={styles.panelHead}><div><h2>کشف خودکار آدرس‌های عمومی کیف‌پول</h2><p>بدون واردکردن آدرس، فایل یا رمز؛ نمونه‌برداری از تراکنش‌های تازه ۹ شبکه EVM و فهرست‌کردن آدرس‌های دارای موجودی بومی.</p></div><span className={styles.step}>PUBLIC DISCOVERY</span></div>
+            <button className={styles.actionButton} onClick={runPublicDiscovery} disabled={discoveryBusy}>{discoveryBusy ? "در حال اسکن شبکه‌ها…" : "شروع کشف خودکار کیف‌پول‌ها"}</button>
+            {discoveryMessage && <div className={styles.notice}><Network size={16}/><span>{discoveryMessage}</span></div>}
+            {discoveryScanned > 0 && <small className={styles.secretWarning}>تعداد آدرس‌های بررسی‌شده: {discoveryScanned.toLocaleString("fa-IR")}. فقط آدرس‌هایی که در بلوک‌های نمونه اخیر دیده شده‌اند؛ این اسکن تمام تاریخچه شبکه نیست.</small>}
+            {discoveryErrors.length > 0 && <div className={styles.notice}><AlertTriangle size={16}/><span>{discoveryErrors.join(" · ")}</span></div>}
+          </section>
           <section className={styles.panel}>
             <div className={styles.panelHead}><div><h2>شناسایی کیف‌پول و موجودی شبکه</h2><p>آدرس عمومی را انتخاب کنید؛ اطلاعات فقط‌خواندنی از RPC عمومی دریافت می‌شود.</p></div><span className={styles.step}>ASSET SCANNER</span></div>
             <label className={styles.fieldLabel}>شبکه</label>
