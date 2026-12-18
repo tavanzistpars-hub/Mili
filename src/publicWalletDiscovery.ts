@@ -73,7 +73,7 @@ export async function discoverRecentEvmWallets(
       });
       wallets.push(...balances.filter((item): item is AssetSnapshot => item !== null));
       completedNetworks++;
-      onProgress?.(${JSON.stringify("")} + `شبکه ${config.label}: ${candidates.length} آدرس عمومی بررسی شد.`);
+      onProgress?.(`شبکه ${config.label}: ${candidates.length} آدرس عمومی بررسی شد.`);
     } catch (error) {
       errors.push(`${config.label}: ${error instanceof Error ? error.message : "منبع عمومی در دسترس نیست"}`);
     }
